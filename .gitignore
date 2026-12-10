@@ -1,0 +1,26 @@
+# Renomeie este arquivo para .gitignore e coloque na raiz do repositório do robô (GitHub).
+# Assim nenhum arquivo de senha ou lixo do Python vai parar no GitHub por engano.
+
+# senhas e configurações locais
+.env
+.env.*
+*.env
+secrets.*
+*.pem
+*.key
+credentials*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# sistema
+.DS_Store
+Thumbs.db
+
+# cópias de segurança e exportações (têm dados de clientes, nunca vão para o GitHub)
+*backup*.json
+*.sql.gz
+*.dump
