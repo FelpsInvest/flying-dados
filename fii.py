@@ -35,8 +35,10 @@ def baixa(url, tentativas=3, ua="robo-flying-academy/1.0"):
             return f.read()
     for t in range(tentativas):
         try:
+            if not str(url).startswith("https://"):  # só baixa de endereço https (segurança)
+                raise ValueError("endereço não permitido: " + str(url))
             req = urllib.request.Request(url, headers={"User-Agent": ua})
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=180) as r:  # nosec B310 (endereço https conferido acima)
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -193,14 +195,13 @@ def informe_trimestral():
                 if ref != u["ref"]:
                     continue
                 u["nomes"].add(sem_acento(l.get(kn) or (n + str(i))))
-                p = num(l.get(krec)) if krec else None
-                if (p is None or p <= 0) and karea:
-                    p = num(l.get(karea))
-                p = p if p and p > 0 else 1.0
-                if kvac and num(l.get(kvac)) is not None:
-                    u["vac"].append((num(l.get(kvac)), p))
-                if kina and num(l.get(kina)) is not None:
-                    u["ina"].append((num(l.get(kina)), p))
+                # vacância física é pela área; inadimplência, pela fatia da receita de cada imóvel
+                area = num(l.get(karea)) if karea else None
+                rec = num(l.get(krec)) if krec else None
+                if kvac and num(l.get(kvac)) is not None and area and area > 0:
+                    u["vac"].append((max(0.0, num(l.get(kvac))), area))
+                if kina and num(l.get(kina)) is not None and rec and rec > 0:
+                    u["ina"].append((max(0.0, num(l.get(kina))), rec))
 
         def media(par):
             if not par:
@@ -332,19 +333,22 @@ def main():
             return (num(a.get(k)) or 0) if k else 0
         imov = v(r"DIREITOS_BENS_IMOVEIS.*") or (v(r"TERRENOS") + v(r"IMOVEIS_RENDA_ACABADOS") + v(r"IMOVEIS_RENDA_CONSTRUCAO") + v(r"IMOVEIS_VENDA_ACABADOS") + v(r"IMOVEIS_VENDA_CONSTRUCAO"))
         imov += v(r"ACOES_SOCIEDADES_ATIVIDADES_FII.*") + v(r"COTAS_SOCIEDADES_ATIVIDADES_FII.*")
-        papel = v(r"CRI") + v(r"LCI") + v(r"LIG") + v(r"LETRAS_HIPOTECARIAS") + v(r"DEBENTURES") + v(r"CERTIFICADOS?_DEPOSITO.*") + v(r"NOTAS_PROMISSORIAS")
+        # a CVM passou a informar CRI_CRA e LCI_LCA no lugar de CRI e LCI; soma as duas formas
+        papel = (v(r"CRI") + v(r"CRI_CRA") + v(r"LCI") + v(r"LCI_LCA") + v(r"LIG") + v(r"LETRAS_HIPOTECARIAS")
+                 + v(r"DEBENTURES") + v(r"CERTIFICADOS?_DEPOSITO.*") + v(r"NOTAS_PROMISSORIAS"))
         fof = v(r"FII")
         tot = imov + papel + fof
-        if re.search(r"LOGISTIC|SHOPPING|LAJE|HOTEL|HOSPITAL|RESIDENC|AGENCIA|EDUCAC|VAREJO|INDUSTR", sem_acento(g.get(cg(r"SEGMENTO_ATUACAO.*")) or "")):
-            imov, fof = imov + fof, 0.0  # fundo de imóveis que tem parte dos imóveis por meio de outro FII
-            tot = imov + papel
+        seg_imob = re.search(r"LOGISTIC|SHOPPING|LAJE|ESCRITORIO|HOTEL|HOSPITAL|RESIDENC|AGENCIA|EDUCAC|VAREJO|INDUSTR",
+                             sem_acento(g.get(cg(r"SEGMENTO_ATUACAO.*")) or ""))
+        if tot > 0 and fof / tot >= 0.5 and seg_imob and papel / tot < 0.2:
+            imov, fof = imov + fof, 0.0  # fundo de imóvel que tem o imóvel por meio de outro FII (ex.: PQDP11)
         if tot <= 0:
             tipo = "Outro"
-        elif fof / tot >= 0.5 and not re.search(r"LOGISTIC|SHOPPING|LAJE|HOTEL|HOSPITAL|RESIDENC|AGENCIA|EDUCAC|VAREJO|INDUSTR", sem_acento(g.get(cg(r"SEGMENTO_ATUACAO.*")) or "")):
+        elif fof / tot >= 0.5:
             tipo = "FoF"
-        elif imov / tot >= 0.75:
+        elif imov / tot >= 0.7:
             tipo = "Tijolo"
-        elif papel / tot >= 0.75:
+        elif papel / tot >= 0.7:
             tipo = "Papel"
         else:
             tipo = "Híbrido"
