@@ -29,8 +29,10 @@ def baixa(url, tentativas=4):
             return f.read()
     for t in range(tentativas):
         try:
+            if not str(url).startswith("https://"):  # só baixa de endereço https (segurança)
+                raise ValueError("endereço não permitido: " + str(url))
             req = urllib.request.Request(url, headers={"User-Agent": "robo-flying-academy/1.0"})
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=180) as r:  # nosec B310 (endereço https conferido acima)
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
