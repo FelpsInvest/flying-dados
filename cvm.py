@@ -4,24 +4,29 @@ Baixa os dados abertos da CVM (DFP e cadastro), calcula por empresa e por ano:
 lucro líquido dos controladores, LPA (já corrigido por desdobramentos e grupamentos),
 receita, EBIT, patrimônio líquido e, no último ano, dívida líquida/EBITDA.
 Junta os códigos de negociação (FCA) e grava dados/fundamentos.json.
+Também lê no Yahoo Finance, por código, a cotação, os proventos de cada ano,
+o dividend yield dos últimos 12 meses, o retorno total em 5 anos e a liquidez
+(campo "mk"), para os critérios de dividendos do rank.
 
 Roda no GitHub Actions, só com a biblioteca padrão do Python.
 """
 import csv, io, json, os, re, sys, time, unicodedata, urllib.request, zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date, timedelta
 
 BASE = os.environ.get("CVM_BASE", "https://dados.cvm.gov.br/dados/CIA_ABERTA")
 ANO_FIM = int(os.environ.get("ANO_FIM", datetime.now().year))
 ANO_INI = int(os.environ.get("ANO_INI", 2010))
 SAIDA = os.environ.get("SAIDA", "dados/fundamentos.json")
 csv.field_size_limit(10**8)
+MERCADO = os.environ.get("MERCADO", "1") != "0"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 
 def log(*a):
     print(*a, flush=True)
 
 
-def baixa(url, tentativas=4):
+def baixa(url, tentativas=4, ua="robo-flying-academy/1.0"):
     if not url.startswith("http"):
         if not os.path.exists(url):
             return None
@@ -31,7 +36,7 @@ def baixa(url, tentativas=4):
         try:
             if not str(url).startswith("https://"):  # só baixa de endereço https (segurança)
                 raise ValueError("endereço não permitido: " + str(url))
-            req = urllib.request.Request(url, headers={"User-Agent": "robo-flying-academy/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": ua})
             with urllib.request.urlopen(req, timeout=180) as r:  # nosec B310 (endereço https conferido acima)
                 return r.read()
         except urllib.error.HTTPError as e:
@@ -368,6 +373,61 @@ def serie_lpa(anos, por_ano, acoes_ult):
     return lpa
 
 
+
+def yahoo_acao(tk):
+    """cotação mensal de 10 anos e proventos (dividendos e JCP) de uma ação, no Yahoo Finance"""
+    if not re.fullmatch(r"[A-Z0-9]{4,6}", tk):
+        return None
+    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}.SA?range=10y&interval=1mo&events=div"
+    d = baixa(u, tentativas=2, ua=UA)
+    if not d:
+        return None
+    try:
+        r = json.loads(d)["chart"]["result"][0]
+    except Exception:  # noqa
+        return None
+    ts = r.get("timestamp") or []
+    q = ((r.get("indicators") or {}).get("quote") or [{}])[0]
+    fe, vo = q.get("close") or [], q.get("volume") or []
+    pts = [(datetime.fromtimestamp(t, timezone.utc).date().isoformat(), c) for t, c in zip(ts, fe) if c]
+    giro = [c * v for c, v in zip(fe, vo) if c and v][-6:]
+    div = sorted((datetime.fromtimestamp(v["date"], timezone.utc).date().isoformat(), float(v["amount"]))
+                 for v in ((r.get("events") or {}).get("dividends") or {}).values() if v.get("amount"))
+    return pts, div, ((sum(giro) / len(giro) / 21 / 1e6) if giro else None)
+
+
+def mercado_acao(tk):
+    y = yahoo_acao(tk)
+    if not y or len(y[0]) < 12:
+        return None
+    pts, div, liq = y
+    px = pts[-1][1]
+    hoje = date.fromisoformat(pts[-1][0])
+    um_ano = (hoje - timedelta(days=365)).isoformat()
+    d12 = sum(v for d, v in div if d > um_ano)
+    # retorno total em 5 anos: cotação com os proventos reinvestidos (mesma conta dos FIIs)
+    adj = [[d, c] for d, c in pts]
+    for dd, v in sorted(div, reverse=True):
+        idx = max((i for i, (d, _) in enumerate(pts) if d < dd), default=None)
+        if idx is None:
+            continue
+        f = 1 - v / pts[idx][1]
+        if 0 < f < 1:
+            for k in range(idx + 1):
+                adj[k][1] *= f
+    alvo = f"{hoje.year - 5}{pts[-1][0][4:]}"
+    base = [p for p in adj if p[0] <= alvo]
+    rt = None
+    if base:
+        anos = (hoje - date.fromisoformat(base[-1][0])).days / 365.25
+        if anos >= 4.5 and base[-1][1] > 0:
+            rt = ((adj[-1][1] / base[-1][1]) ** (1 / anos) - 1) * 100
+    rend = {}
+    for d, v in div:
+        rend[d[:4]] = rend.get(d[:4], 0) + v
+    return {"px": round(px, 4), "dy": round(d12 / px * 100, 2) if px else None, "rt5": None if rt is None else round(rt, 2),
+            "rend": {k: round(v, 4) for k, v in sorted(rend.items())}, "liq": None if liq is None else round(liq, 3)}
+
 def main():
     anos_dfp = {}
     for ano in range(ANO_INI, ANO_FIM + 1):
@@ -423,10 +483,20 @@ def main():
             "ttm": None if cnpj not in itr else {"ano": itr[cnpj]["ano"], "ref": itr[cnpj]["ref"], "lucro": mi(itr[cnpj]["lucro"])},
             "a": a,
         })
+    if MERCADO:
+        n_ok = 0
+        for e in emp:
+            for t in e["tk"]:
+                m = mercado_acao(t)
+                if m:
+                    e.setdefault("mk", {})[t] = m
+                    n_ok += 1
+                time.sleep(0.25)
+        log(f"Yahoo: cotação e proventos de {n_ok} códigos")
     os.makedirs(os.path.dirname(SAIDA) or ".", exist_ok=True)
     out = {
         "gerado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "fonte": "CVM, dados abertos (DFP, FCA e cadastro)",
+        "fonte": "CVM, dados abertos (DFP, FCA e cadastro); proventos e cotação: Yahoo Finance",
         "colunas": ["lucro_mi", "lpa", "receita_mi", "ebit_mi", "pl_mi"],
         "emp": emp,
     }
