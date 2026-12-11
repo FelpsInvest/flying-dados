@@ -503,7 +503,7 @@ def main():
     with open(SAIDA, "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
     log(f"Gravado {SAIDA}: {len(emp)} empresas, {os.path.getsize(SAIDA)//1024} KB")
-    # conferência: alguns nomes conhecidos, para comparar com sites como Status Invest e Investidor 10
+    # conferência: alguns nomes conhecidos, para comparar com os balanços publicados
     resumo = ["| Ticker | Último ano | Lucro (R$ mi) | LPA | Dív. líq./EBITDA | Segmento | Listagem | Lucro 12 meses |", "|---|---|---|---|---|---|---|---|"]
     for t in ["CXSE3", "ITUB3", "WEGE3", "PETR4", "BBAS3", "EGIE3", "RADL3", "TAEE11"]:
         e = next((x for x in emp if t in x["tk"]), None)

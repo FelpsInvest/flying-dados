@@ -242,7 +242,7 @@ def yahoo(tk):
 
 
 def ajusta(pts, div):
-    """conta do TradingView: a cada provento, multiplica tudo o que veio antes por (preço anterior − provento) ÷ preço anterior"""
+    """cotação ajustada: a cada provento, multiplica tudo o que veio antes por (preço anterior − provento) ÷ preço anterior"""
     out = [[d, c] for d, c in pts]
     for dd, v in sorted(div, reverse=True):
         idx = max((i for i, (d, _) in enumerate(pts) if d < dd), default=None)
