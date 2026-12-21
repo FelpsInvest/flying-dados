@@ -179,6 +179,7 @@ def informe_trimestral():
             RESUMO.append(f"- colunas de `{n}`: `{', '.join(c.k[:40])}`")
             kc, kd, kv = c(r"CNPJ_FUNDO.*"), c(r"DATA_REFERENCIA"), c(r"VERSAO")
             kn = c(r"NOME_IMOVEL", r"NOME.*", r"ENDERECO.*")
+            kcl = c(r"CLASSE")
             kvac = c(r"PERCENTUAL_VACANCIA.*", r".*VACANCIA.*")
             kina = c(r"PERCENTUAL_INADIMPLENCIA.*", r".*INADIMPLENCIA.*")
             krec = c(r"PERCENTUAL_RECEITAS?_FII.*", r"PERCENTUAL_RECEITA.*")
@@ -195,6 +196,9 @@ def informe_trimestral():
                 if ref != u["ref"]:
                     continue
                 u["nomes"].add(sem_acento(l.get(kn) or (n + str(i))))
+                # vacância e inadimplência só contam nos imóveis para renda já prontos; obra, terreno e imóvel para venda não entram
+                if kcl and not re.search(r"RENDA.*ACABAD", sem_acento(l.get(kcl) or "").upper()):
+                    continue
                 # vacância física é pela área; inadimplência, pela fatia da receita de cada imóvel
                 area = num(l.get(karea)) if karea else None
                 rec = num(l.get(krec)) if krec else None
@@ -216,6 +220,7 @@ def informe_trimestral():
 
 # ---------------- Yahoo: rendimentos e retorno total ----------------
 def yahoo(tk):
+    yahoo.liq = None  # não deixa a liquidez de um fundo passar para o próximo
     u = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}.SA?range=7y&interval=1mo&events=div&includeAdjustedClose=true"
     d = None
     for t in range(2):
@@ -234,7 +239,9 @@ def yahoo(tk):
     fe = ((r.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
     vo = ((r.get("indicators") or {}).get("quote") or [{}])[0].get("volume") or []
     pts = [(datetime.fromtimestamp(t, timezone.utc).date().isoformat(), c) for t, c in zip(ts, fe) if c]
-    giro = [c * v for c, v in zip(fe, vo) if c and v][-6:]
+    # o último ponto é o mês em andamento (volume parcial): fica de fora da média dos 6 meses fechados
+    mes = date.today().isoformat()[:7]
+    giro = [c * v for t, c, v in zip(ts, fe, vo) if c and v and datetime.fromtimestamp(t, timezone.utc).date().isoformat()[:7] != mes][-6:]
     yahoo.liq = (sum(giro) / len(giro) / 21 / 1e6) if giro else None
     div = sorted((datetime.fromtimestamp(v["date"], timezone.utc).date().isoformat(), float(v["amount"]))
                  for v in ((r.get("events") or {}).get("dividends") or {}).values() if v.get("amount"))

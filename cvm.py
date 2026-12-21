@@ -390,7 +390,8 @@ def yahoo_acao(tk):
     q = ((r.get("indicators") or {}).get("quote") or [{}])[0]
     fe, vo = q.get("close") or [], q.get("volume") or []
     pts = [(datetime.fromtimestamp(t, timezone.utc).date().isoformat(), c) for t, c in zip(ts, fe) if c]
-    giro = [c * v for c, v in zip(fe, vo) if c and v][-6:]
+    mes = date.today().isoformat()[:7]  # o mês em andamento tem volume parcial: fica de fora
+    giro = [c * v for t, c, v in zip(ts, fe, vo) if c and v and datetime.fromtimestamp(t, timezone.utc).date().isoformat()[:7] != mes][-6:]
     div = sorted((datetime.fromtimestamp(v["date"], timezone.utc).date().isoformat(), float(v["amount"]))
                  for v in ((r.get("events") or {}).get("dividends") or {}).values() if v.get("amount"))
     return pts, div, ((sum(giro) / len(giro) / 21 / 1e6) if giro else None)
