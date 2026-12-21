@@ -20,7 +20,7 @@ csv.field_size_limit(10**8)
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 RESUMO = []
 DEBUG = {}
-DEBUG_TK = ("MXRF11", "BRCO11", "KNCR11", "HGLG11")
+DEBUG_TK = {"HGLG11", "KNCR11", "BRCO11", "MXRF11", "XPML11", "VISC11", "HSML11"}
 
 
 def log(*a):
@@ -292,7 +292,7 @@ def debug_info(out):
                 "geral": DEBUG.get("G", {}).get(cn, {}),
                 "complemento": DEBUG.get("C", {}).get(cn, {}),
                 "ativo_passivo": DEBUG.get("A", {}).get(cn, {}),
-                "imoveis": [dict(l, _arquivo=n) for n, l in DEBUG.get("tri", {}).get(cn, [])][-6:],
+                "imoveis": [dict(l, _arquivo=n) for n, l in DEBUG.get("tri", {}).get(cn, [])][-40:],
             }
     return {"colunas": RESUMO, "linhas": linhas}
 
