@@ -404,7 +404,8 @@ def mercado_acao(tk):
     pts, div, liq = y
     px = pts[-1][1]
     hoje = date.fromisoformat(pts[-1][0])
-    um_ano = (hoje - timedelta(days=365)).isoformat()
+    # os pontos do Yahoo são mensais (dia 1 do mês): a janela de 12 meses conta a partir de hoje, não do início do mês
+    um_ano = (date.today() - timedelta(days=365)).isoformat()
     d12 = sum(v for d, v in div if d > um_ano)
     # retorno total em 5 anos: cotação com os proventos reinvestidos (mesma conta dos FIIs)
     adj = [[d, c] for d, c in pts]
