@@ -189,11 +189,13 @@ def informe_trimestral():
                 if not cn:
                     continue
                 DEBUG.setdefault("tri", {}).setdefault(cn, []).append((n, l))
-                ref = ((l.get(kd) or ""), int(num(l.get(kv)) or 0))
-                u = ultimo.get(cn)
-                if u is None or ref > u["ref"]:
-                    u = ultimo[cn] = {"ref": ref, "nomes": set(), "vac": [], "ina": []}
-                if ref != u["ref"]:
+                # guarda cada trimestre (na versão mais nova): se o último vier com a vacância errada, vale o anterior
+                data, ver = (l.get(kd) or ""), int(num(l.get(kv)) or 0)
+                tris = ultimo.setdefault(cn, {})
+                u = tris.get(data)
+                if u is None or ver > u["ver"]:
+                    u = tris[data] = {"ver": ver, "nomes": set(), "vac": [], "ina": []}
+                if ver != u["ver"]:
                     continue
                 u["nomes"].add(sem_acento(l.get(kn) or (n + str(i))))
                 # vacância e inadimplência só contam nos imóveis para renda já prontos; obra, terreno e imóvel para venda não entram
@@ -212,7 +214,19 @@ def informe_trimestral():
                 return None
             m = sum(v * p for v, p in par) / sum(p for _, p in par)
             return m * 100 if max(v for v, _ in par) <= 1.0001 else m  # aceita fração (0,05) ou percentual (5)
-        res = {cn: {"ref": u["ref"][0], "imoveis": len(u["nomes"]), "vacF": media(u["vac"]), "inad": media(u["ina"])} for cn, u in ultimo.items()}
+        def implausivel(par):
+            """alguns fundos preenchem 100% de vacância em quase todos os imóveis (erro de preenchimento na CVM)"""
+            if len(par) < 3:
+                return False
+            teto = 1.0 if max(v for v, _ in par) <= 1.0001 else 100.0
+            return sum(p for v, p in par if v >= teto * 0.999) > 0.5 * sum(p for _, p in par)
+
+        res = {}
+        for cn, tris in ultimo.items():
+            datas = sorted(tris, reverse=True)
+            u = tris[datas[0]]
+            vac = next((tris[d]["vac"] for d in datas if tris[d]["vac"] and not implausivel(tris[d]["vac"])), [])
+            res[cn] = {"ref": datas[0], "imoveis": len(u["nomes"]), "vacF": media(vac), "inad": media(u["ina"])}
         log(f"informe trimestral {ano}: imóveis de {len(res)} fundos, vacância de {sum(1 for r in res.values() if r['vacF'] is not None)}")
         return res
     return {}
