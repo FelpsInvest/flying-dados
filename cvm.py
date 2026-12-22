@@ -444,6 +444,8 @@ def b3_proventos(tk, splits):
         isin = str(x.get("isinCode") or x.get("assetIssued") or "")
         if not isin[6:].startswith(classe):
             continue
+        if str(x.get("label") or "").upper().startswith("REST CAP"):
+            continue  # devolução de capital aos sócios não é dividendo (ex.: WEST3 aparecia com DY de 162%)
         d = re.match(r"(\d{2})/(\d{2})/(\d{4})", str(x.get("lastDatePrior") or ""))
         try:
             v = float(str(x.get("rate") or "").replace(".", "").replace(",", "."))
@@ -497,7 +499,7 @@ def mercado_acao(tk):
     b3 = b3_proventos(tk, spl)
     if any(d >= (date.today() - timedelta(days=400)).isoformat() for d, v in b3):
         fonte = "b3"
-        d12 = sum(v for d, v in b3 if um_ano < d <= hj)
+        d12 = sum(v for d, v in b3 if um_ano <= d <= hj)
         # no histórico por ano, a B3 só substitui os anos que ela cobre desde o começo
         for ano in (str(date.today().year - 1), str(date.today().year)):
             if b3[0][0] < ano + "-01-01":
