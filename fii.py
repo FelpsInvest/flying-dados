@@ -226,7 +226,8 @@ def informe_trimestral():
             datas = sorted(tris, reverse=True)
             u = tris[datas[0]]
             vac = next((tris[d]["vac"] for d in datas if tris[d]["vac"] and not implausivel(tris[d]["vac"])), [])
-            res[cn] = {"ref": datas[0], "imoveis": len(u["nomes"]), "vacF": media(vac), "inad": media(u["ina"])}
+            ina = media(u["ina"])
+            res[cn] = {"ref": datas[0], "imoveis": len(u["nomes"]), "vacF": media(vac), "inad": None if ina is not None and ina > 100 else ina}
         log(f"informe trimestral {ano}: imóveis de {len(res)} fundos, vacância de {sum(1 for r in res.values() if r['vacF'] is not None)}")
         return res
     return {}
@@ -418,7 +419,13 @@ def main():
     # se o fundo mudou de CNPJ (classe nova da Resolução 175), fica só o registro com o informe mais recente
     por_tk = {}
     for f in out:
-        if f["tk"] not in por_tk or (f["ref"] or "") > (por_tk[f["tk"]]["ref"] or ""):
+        # dois fundos com o mesmo código (um deles de 1 cotista, com cadastro errado): fica o atual com mais cotistas
+        def peso(x):
+            r = x["ref"] or ""
+            # informe dos últimos 6 meses vale mais que um antigo (fundo que mudou de CNPJ)
+            limite = f"{date.today().year - (1 if date.today().month <= 6 else 0)}-{(date.today().month - 7) % 12 + 1:02d}"
+            return (r[:7] >= limite, x.get("cotistas") or 0, r)
+        if f["tk"] not in por_tk or peso(f) > peso(por_tk[f["tk"]]):
             por_tk[f["tk"]] = f
     antigos = [f for f in por_tk.values() if (f["ref"] or "") < f"{ANO_FIM - 1}"]
     out = [f for f in por_tk.values() if f not in antigos]

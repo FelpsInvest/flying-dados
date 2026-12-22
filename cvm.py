@@ -10,7 +10,7 @@ o dividend yield dos últimos 12 meses, o retorno total em 5 anos e a liquidez
 
 Roda no GitHub Actions, só com a biblioteca padrão do Python.
 """
-import csv, io, json, os, re, sys, time, unicodedata, urllib.request, zipfile
+import base64, csv, io, json, os, re, sys, time, unicodedata, urllib.request, zipfile
 from datetime import datetime, timezone, date, timedelta
 
 BASE = os.environ.get("CVM_BASE", "https://dados.cvm.gov.br/dados/CIA_ABERTA")
@@ -378,7 +378,7 @@ def yahoo_acao(tk):
     """cotação mensal de 10 anos e proventos (dividendos e JCP) de uma ação, no Yahoo Finance"""
     if not re.fullmatch(r"[A-Z0-9]{4,6}", tk):
         return None
-    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}.SA?range=10y&interval=1mo&events=div"
+    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}.SA?range=10y&interval=1mo&events=div%2Csplit"
     d = baixa(u, tentativas=2, ua=UA)
     if not d:
         return None
@@ -394,14 +394,78 @@ def yahoo_acao(tk):
     giro = [c * v for t, c, v in zip(ts, fe, vo) if c and v and datetime.fromtimestamp(t, timezone.utc).date().isoformat()[:7] != mes][-6:]
     div = sorted((datetime.fromtimestamp(v["date"], timezone.utc).date().isoformat(), float(v["amount"]))
                  for v in ((r.get("events") or {}).get("dividends") or {}).values() if v.get("amount"))
-    return pts, div, ((sum(giro) / len(giro) / 21 / 1e6) if giro else None)
+    spl = [(datetime.fromtimestamp(v["date"], timezone.utc).date().isoformat(), v["numerator"] / v["denominator"])
+           for v in ((r.get("events") or {}).get("splits") or {}).values() if v.get("numerator") and v.get("denominator")]
+    return pts, div, ((sum(giro) / len(giro) / 21 / 1e6) if giro else None), spl
+
+
+# ---------------- proventos declarados, pela base pública da B3 ----------------
+B3_URL = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/"
+_B3 = {}
+B3_CONTA = {"ok": 0, "falhou": 0, "seguidas": 0}
+
+
+def b3_lista(emissor):
+    if emissor in _B3:
+        return _B3[emissor]
+    arg = base64.b64encode(json.dumps({"issuingCompany": emissor, "language": "pt-br"}).encode()).decode()
+    lista = []
+    if B3_CONTA["seguidas"] >= 25:  # B3 fora do ar ou bloqueando: não insiste, fica o Yahoo
+        _B3[emissor] = lista
+        return lista
+    for t in range(2):
+        try:
+            req = urllib.request.Request(B3_URL + arg, headers={"User-Agent": UA, "Accept": "application/json", "Referer": "https://sistemaswebb3-listados.b3.com.br/"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                j = json.loads(resp.read().decode("utf-8", "replace"))
+            if isinstance(j, str):
+                j = json.loads(j)
+            j = j[0] if isinstance(j, list) and j else j
+            lista = (j or {}).get("cashDividends") or [] if isinstance(j, dict) else []
+            break
+        except Exception:  # noqa
+            time.sleep(2 * (t + 1))
+    B3_CONTA["ok" if lista else "falhou"] += 1
+    B3_CONTA["seguidas"] = 0 if lista else B3_CONTA["seguidas"] + 1
+    _B3[emissor] = lista
+    return lista
+
+
+def b3_proventos(tk, splits):
+    """(data com, valor) de cada provento da classe da ação, já ajustado por desdobramentos posteriores"""
+    m = re.fullmatch(r"([A-Z0-9]{4})(\d{1,2})", tk)
+    if not m:
+        return []
+    classe = {"3": "ACNOR", "4": "ACNPR", "5": "ACNPA", "6": "ACNPB", "7": "ACNPC", "8": "ACNPD", "11": "CDAM"}.get(m.group(2))
+    if not classe:
+        return []
+    vistos, saida = set(), []
+    for x in b3_lista(m.group(1)):
+        isin = str(x.get("isinCode") or x.get("assetIssued") or "")
+        if not isin[6:].startswith(classe):
+            continue
+        d = re.match(r"(\d{2})/(\d{2})/(\d{4})", str(x.get("lastDatePrior") or ""))
+        try:
+            v = float(str(x.get("rate") or "").replace(".", "").replace(",", "."))
+        except ValueError:
+            continue
+        chave = (isin, x.get("label"), x.get("rate"), x.get("lastDatePrior"), x.get("paymentDate"))
+        if not d or v <= 0 or chave in vistos:
+            continue
+        vistos.add(chave)
+        com = f"{d.group(3)}-{d.group(2)}-{d.group(1)}"
+        for quando, fator in splits:
+            if quando > com:
+                v /= fator
+        saida.append((com, v))
+    return sorted(saida)
 
 
 def mercado_acao(tk):
     y = yahoo_acao(tk)
     if not y or len(y[0]) < 12:
         return None
-    pts, div, liq = y
+    pts, div, liq, spl = y
     px = pts[-1][1]
     hoje = date.fromisoformat(pts[-1][0])
     # os pontos do Yahoo são mensais (dia 1 do mês): a janela de 12 meses conta a partir de hoje, não do início do mês
@@ -427,7 +491,20 @@ def mercado_acao(tk):
     rend = {}
     for d, v in div:
         rend[d[:4]] = rend.get(d[:4], 0) + v
-    return {"px": round(px, 4), "dy": round(d12 / px * 100, 2) if px else None, "rt5": None if rt is None else round(rt, 2),
+    # dividendos: a B3 é a fonte oficial (o Yahoo às vezes vem sem os pagamentos); sem resposta dela, fica o Yahoo
+    fonte = "yahoo"
+    hj = date.today().isoformat()
+    b3 = b3_proventos(tk, spl)
+    if any(d >= (date.today() - timedelta(days=400)).isoformat() for d, v in b3):
+        fonte = "b3"
+        d12 = sum(v for d, v in b3 if um_ano < d <= hj)
+        # no histórico por ano, a B3 só substitui os anos que ela cobre desde o começo
+        for ano in (str(date.today().year - 1), str(date.today().year)):
+            if b3[0][0] < ano + "-01-01":
+                soma = sum(v for d, v in b3 if d[:4] == ano)
+                if soma > 0:
+                    rend[ano] = soma
+    return {"dyf": fonte, "px": round(px, 4), "dy": round(d12 / px * 100, 2) if px else None, "rt5": None if rt is None else round(rt, 2),
             "rend": {k: round(v, 4) for k, v in sorted(rend.items())}, "liq": None if liq is None else round(liq, 3)}
 
 def main():
@@ -524,6 +601,7 @@ def main():
     resumo += ["", "**Empresas conhecidas que ficaram de fora:**", ""]
     resumo += [f"- {n}: {m}" for n, m in sorted(fora.items()) if alvo.search(sem_acento(n))] or ["- nenhuma"]
     resumo += ["", f"Total fora do arquivo: {len(fora)}"]
+    resumo += ["", f"Proventos pela B3: {B3_CONTA['ok']} empresas responderam, {B3_CONTA['falhou']} sem resposta (nessas vale o Yahoo)"]
     texto = "\n".join(resumo)
     log(texto)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
